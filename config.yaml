@@ -1,0 +1,34 @@
+# Book Highlight Extractor — User Configuration
+# Edit this file to customise behaviour without touching source code.
+
+model:
+  name: qwen2.5vl:7b          # Ollama model tag (must support vision)
+  timeout: 120                 # Seconds before a single-image request is aborted
+  max_retries: 3               # How many times to retry on transient failures
+
+extraction:
+  image_extensions:
+    - .jpg
+    - .jpeg
+    - .png
+    - .heic
+    - .webp
+  confidence_threshold: low    # Minimum confidence to include a quote: high | medium | low
+
+deduplication:
+  enabled: true
+  similarity_threshold: 90     # 0–100; quotes above this score are considered duplicates
+
+output:
+  default_format: json         # json | markdown | csv | html
+  output_dir: output/
+
+database:
+  path: output/highlights.db   # SQLite file location
+
+watch:
+  poll_interval: 5             # Seconds between folder scans in --watch mode
+
+book:
+  title: ""                    # Pre-filled book title (can be overridden per run)
+  author: ""
