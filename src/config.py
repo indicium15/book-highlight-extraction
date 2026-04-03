@@ -21,6 +21,7 @@ _DEFAULT_CONFIG: dict[str, Any] = {
         "n_ctx": 8192,
         "n_gpu_layers": -1,
         "n_batch": 512,
+        "use_gpu_vision": False,
         "n_threads": None,
         "max_tokens": 8192,
         "timeout": 120,
@@ -29,6 +30,9 @@ _DEFAULT_CONFIG: dict[str, Any] = {
     "extraction": {
         "image_extensions": [".jpg", ".jpeg", ".png", ".heic", ".webp"],
         "confidence_threshold": "low",
+        # If set, scale down so the longest side is at most this many pixels (aspect preserved).
+        # Smaller = faster JPEG encode + vision encoding; null = keep original resolution.
+        "max_image_long_edge": None,
     },
     "deduplication": {
         "enabled": True,

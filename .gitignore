@@ -38,3 +38,6 @@ htmlcov/
 *.swp
 
 input/*
+.cursor/
+.claude/
+models/*

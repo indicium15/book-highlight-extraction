@@ -3,15 +3,25 @@
 
 model:
   label: local-vlm
-  gguf_path: ""               # Path to the main VLM .gguf (Qwen-VL, etc.)
-  mmproj_path: ""             # Path to the vision projector .gguf (mmproj)
+  gguf_path: "models/Qwen3VL-8B-Instruct-Q4_K_M.gguf"               # Path to the main VLM .gguf (Qwen-VL, etc.)
+  mmproj_path: "models/mmproj-Qwen3VL-8B-Instruct-Q8_0.gguf"             # Path to the vision projector .gguf (mmproj)
   chat_handler: qwen25vl      # qwen25vl | llava-1-5 — must match your GGUF family
-  n_ctx: 8192
-  n_gpu_layers: -1            # -1 = offload all layers to GPU (Metal on macOS)
-  n_batch: 512
+  # MTMD vision encoder: llama-cpp-python defaults to GPU (Metal); that can segfault on some Macs.
+  # false = run CLIP on CPU (slower, stable). true = Metal for vision (faster when it works).
+  use_gpu_vision: false
+  n_ctx: 4096                   # Context window size for the model (must match GGUF)
+  # How many transformer layers live on GPU (Metal on macOS). 0 = CPU only; -1 = all layers.
+  # Use a modest number (e.g. 16–32) on limited unified memory to leave headroom for mmproj + KV cache.
+  n_gpu_layers: -1
+  n_batch: 256
+  n_ubatch: 128             # optional; smaller helps some VL+Metal setups (default: min(n_batch, 256))
+  # offload_kqv: false        # optional; when omitted, false if n_gpu_layers is 0
   n_threads: null             # null = default thread count
-  max_tokens: 8192
-  timeout: 120                # Seconds before a single-image request is aborted
+  max_tokens: 4096              # Max tokens to generate in response (must be <= n_ctx - prompt tokens)
+  # Vision encode + decode can exceed a few minutes on Apple Silicon / 16 GB RAM — raise if you see timeouts.
+  # Ollama parity: `ollama show <name> --modelfile` → PARAMETER num_ctx → n_ctx; num_predict → max_tokens.
+  # Ollama picks GPU offload automatically; tune n_gpu_layers here. Same quant + mmproj as Ollama matters most.
+  timeout: 600
   max_retries: 3              # How many times to retry on transient failures
 
 extraction:
@@ -21,6 +31,9 @@ extraction:
     - .png
     - .heic
     - .webp
+  # Scale down so the longest edge is at most this many pixels (keeps aspect ratio). null = full resolution.
+  # Lower values speed up JPEG encoding and vision-model preprocessing (helpful on CPU / M1).
+  max_image_long_edge: 2048
   confidence_threshold: low    # Minimum confidence to include a quote: high | medium | low
 
 deduplication:

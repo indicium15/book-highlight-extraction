@@ -15,6 +15,7 @@ CLI entry-point: `python -m src.extract ./pages/ -o quotes.json`
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import time
@@ -53,14 +54,32 @@ SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 
-def _load_image_b64(image_path: Path) -> str:
+def _downsize_long_edge(img: Image.Image, max_long_edge: int) -> Image.Image:
+    """Resize *img* so its longest side is at most *max_long_edge* pixels."""
+    w, h = img.size
+    long_edge = max(w, h)
+    if long_edge <= max_long_edge:
+        return img
+    scale = max_long_edge / long_edge
+    new_w = max(1, int(round(w * scale)))
+    new_h = max(1, int(round(h * scale)))
+    return img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+
+
+def _load_image_b64(
+    image_path: Path,
+    *,
+    max_long_edge: int | None = None,
+) -> str:
     """Load an image file and return its base-64 encoded bytes."""
     try:
         with Image.open(image_path) as img:
             # Convert to RGB so HEIC / palette images encode cleanly as JPEG
             if img.mode not in ("RGB", "L"):
                 img = img.convert("RGB")
-            import io
+
+            if max_long_edge is not None and max_long_edge > 0:
+                img = _downsize_long_edge(img, max_long_edge)
 
             buf = io.BytesIO()
             fmt = "JPEG" if image_path.suffix.lower() in {".heic", ".webp"} else image_path.suffix.lstrip(".").upper()
@@ -173,7 +192,19 @@ def extract_highlights(
             "(paths to your vision-language GGUF and mmproj files)."
         )
 
-    image_b64 = _load_image_b64(image_path)
+    raw_max = cfg["extraction"].get("max_image_long_edge")
+    max_long_edge: int | None
+    if raw_max is None:
+        max_long_edge = None
+    else:
+        try:
+            max_long_edge = int(raw_max)
+        except (TypeError, ValueError):
+            max_long_edge = None
+    if max_long_edge is not None and max_long_edge <= 0:
+        max_long_edge = None
+
+    image_b64 = _load_image_b64(image_path, max_long_edge=max_long_edge)
     messages = build_extraction_messages(image_b64)
 
     raw = _call_model(messages, cfg)

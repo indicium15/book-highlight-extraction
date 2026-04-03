@@ -7,6 +7,7 @@ These tests mock the llama.cpp call so they run fully offline.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import textwrap
 from pathlib import Path
@@ -87,6 +88,26 @@ def test_load_image_b64_png(sample_png: Path) -> None:
 def test_load_image_b64_missing_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Cannot read image"):
         _load_image_b64(tmp_path / "nonexistent.jpg")
+
+
+def test_load_image_b64_downsizes_long_edge(tmp_path: Path) -> None:
+    img_path = tmp_path / "big.jpg"
+    img = Image.new("RGB", (3000, 1200), color=(10, 20, 30))
+    img.save(img_path, format="JPEG")
+    b64 = _load_image_b64(img_path, max_long_edge=1000)
+    raw = base64.b64decode(b64)
+    decoded = Image.open(io.BytesIO(raw))
+    assert decoded.size == (1000, 400)
+
+
+def test_load_image_b64_no_upscale(tmp_path: Path) -> None:
+    img_path = tmp_path / "small.jpg"
+    img = Image.new("RGB", (400, 300), color=(1, 2, 3))
+    img.save(img_path, format="JPEG")
+    b64 = _load_image_b64(img_path, max_long_edge=2000)
+    raw = base64.b64decode(b64)
+    decoded = Image.open(io.BytesIO(raw))
+    assert decoded.size == (400, 300)
 
 
 # ---------------------------------------------------------------------------
