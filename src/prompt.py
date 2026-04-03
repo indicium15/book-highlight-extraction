@@ -64,28 +64,35 @@ Return the same JSON array format, correcting and completing the list.
 Respond with ONLY valid JSON."""
 
 
+def _image_data_url(image_b64: str) -> str:
+    """Build a data URL for llama-cpp-python vision handlers."""
+    return f"data:image/jpeg;base64,{image_b64}"
+
+
 def build_extraction_messages(image_b64: str) -> list[dict]:
-    """Return the Ollama `messages` payload for a single-image extraction."""
+    """Return multimodal chat messages (OpenAI-style content parts for llama.cpp)."""
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": EXTRACTION_PROMPT,
-            "images": [image_b64],
+            "content": [
+                {"type": "image_url", "image_url": {"url": _image_data_url(image_b64)}},
+                {"type": "text", "text": EXTRACTION_PROMPT},
+            ],
         },
     ]
 
 
-def build_refinement_messages(
-    image_b64: str, previous_result: str
-) -> list[dict]:
-    """Return messages for a refinement pass given the first-pass result."""
+def build_refinement_messages(image_b64: str, previous_result: str) -> list[dict]:
+    """Messages for a refinement pass given the first-pass result."""
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
-            "content": EXTRACTION_PROMPT,
-            "images": [image_b64],
+            "content": [
+                {"type": "image_url", "image_url": {"url": _image_data_url(image_b64)}},
+                {"type": "text", "text": EXTRACTION_PROMPT},
+            ],
         },
         {"role": "assistant", "content": previous_result},
         {"role": "user", "content": REFINEMENT_PROMPT},

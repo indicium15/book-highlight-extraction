@@ -14,7 +14,15 @@ import yaml
 
 _DEFAULT_CONFIG: dict[str, Any] = {
     "model": {
-        "name": "qwen2.5vl:7b",
+        "label": "local-vlm",
+        "gguf_path": "",
+        "mmproj_path": "",
+        "chat_handler": "qwen25vl",
+        "n_ctx": 8192,
+        "n_gpu_layers": -1,
+        "n_batch": 512,
+        "n_threads": None,
+        "max_tokens": 8192,
         "timeout": 120,
         "max_retries": 3,
     },

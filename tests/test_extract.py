@@ -1,7 +1,7 @@
 """
 Integration tests for the extraction pipeline.
 
-These tests mock the Ollama API so they run fully offline.
+These tests mock the llama.cpp call so they run fully offline.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import base64
 import json
 import textwrap
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from PIL import Image
@@ -41,17 +41,21 @@ def sample_png(tmp_path: Path) -> Path:
 
 
 @pytest.fixture()
-def mock_model_response():
-    """Return a factory that produces a realistic Ollama response dict."""
-    def _factory(quotes: list[dict]) -> dict:
-        return {"message": {"content": json.dumps(quotes)}}
-    return _factory
-
-
-@pytest.fixture()
 def cfg() -> dict:
     return {
-        "model": {"name": "test-model", "timeout": 10, "max_retries": 1},
+        "model": {
+            "label": "test",
+            "gguf_path": "/tmp/fake-model.gguf",
+            "mmproj_path": "/tmp/fake-mmproj.gguf",
+            "chat_handler": "qwen25vl",
+            "n_ctx": 4096,
+            "n_gpu_layers": -1,
+            "n_batch": 512,
+            "n_threads": None,
+            "max_tokens": 4096,
+            "timeout": 10,
+            "max_retries": 1,
+        },
         "extraction": {"image_extensions": [".jpg", ".jpeg", ".png", ".heic", ".webp"]},
         "deduplication": {"enabled": True, "similarity_threshold": 90},
         "output": {"default_format": "json", "output_dir": "output/"},
@@ -90,7 +94,7 @@ def test_load_image_b64_missing_file(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_extract_highlights_underline(sample_image: Path, cfg: dict, mock_model_response) -> None:
+def test_extract_highlights_underline(sample_image: Path, cfg: dict) -> None:
     payload = [
         {
             "quote": "The quick brown fox jumps over the lazy dog.",
@@ -100,7 +104,7 @@ def test_extract_highlights_underline(sample_image: Path, cfg: dict, mock_model_
             "confidence": "high",
         }
     ]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch("src.extract._call_model", return_value=json.dumps(payload)):
         quotes = extract_highlights(sample_image, cfg)
 
     assert len(quotes) == 1
@@ -115,7 +119,7 @@ def test_extract_highlights_underline(sample_image: Path, cfg: dict, mock_model_
 # ---------------------------------------------------------------------------
 
 
-def test_extract_highlights_yellow_highlight(sample_image: Path, cfg: dict, mock_model_response) -> None:
+def test_extract_highlights_yellow_highlight(sample_image: Path, cfg: dict) -> None:
     payload = [
         {
             "quote": "In the beginning was the Word.",
@@ -125,7 +129,7 @@ def test_extract_highlights_yellow_highlight(sample_image: Path, cfg: dict, mock
             "confidence": "high",
         }
     ]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch("src.extract._call_model", return_value=json.dumps(payload)):
         quotes = extract_highlights(sample_image, cfg)
 
     assert quotes[0]["highlight_colour"] == "yellow"
@@ -137,7 +141,7 @@ def test_extract_highlights_yellow_highlight(sample_image: Path, cfg: dict, mock
 # ---------------------------------------------------------------------------
 
 
-def test_extract_highlights_pink_highlight(sample_image: Path, cfg: dict, mock_model_response) -> None:
+def test_extract_highlights_pink_highlight(sample_image: Path, cfg: dict) -> None:
     payload = [
         {
             "quote": "To be, or not to be, that is the question.",
@@ -147,7 +151,7 @@ def test_extract_highlights_pink_highlight(sample_image: Path, cfg: dict, mock_m
             "confidence": "medium",
         }
     ]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch("src.extract._call_model", return_value=json.dumps(payload)):
         quotes = extract_highlights(sample_image, cfg)
 
     assert quotes[0]["highlight_colour"] == "pink"
@@ -158,7 +162,7 @@ def test_extract_highlights_pink_highlight(sample_image: Path, cfg: dict, mock_m
 # ---------------------------------------------------------------------------
 
 
-def test_extract_highlights_margin_line(sample_image: Path, cfg: dict, mock_model_response) -> None:
+def test_extract_highlights_margin_line(sample_image: Path, cfg: dict) -> None:
     payload = [
         {
             "quote": "All animals are equal, but some animals are more equal than others.",
@@ -168,7 +172,7 @@ def test_extract_highlights_margin_line(sample_image: Path, cfg: dict, mock_mode
             "confidence": "medium",
         }
     ]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch("src.extract._call_model", return_value=json.dumps(payload)):
         quotes = extract_highlights(sample_image, cfg)
 
     assert quotes[0]["marking_type"] == "margin_line"
@@ -179,8 +183,8 @@ def test_extract_highlights_margin_line(sample_image: Path, cfg: dict, mock_mode
 # ---------------------------------------------------------------------------
 
 
-def test_extract_highlights_empty_page(sample_image: Path, cfg: dict, mock_model_response) -> None:
-    with patch("src.extract.ollama.chat", return_value=mock_model_response([])):
+def test_extract_highlights_empty_page(sample_image: Path, cfg: dict) -> None:
+    with patch("src.extract._call_model", return_value=json.dumps([])):
         quotes = extract_highlights(sample_image, cfg)
 
     assert quotes == []
@@ -198,8 +202,7 @@ def test_extract_highlights_recovers_from_markdown_fence(sample_image: Path, cfg
         [{"quote": "It was the best of times.", "marking_type": "underline", "confidence": "high"}]
         ```
     """)
-    response = {"message": {"content": raw_response}}
-    with patch("src.extract.ollama.chat", return_value=response):
+    with patch("src.extract._call_model", return_value=raw_response.strip()):
         quotes = extract_highlights(sample_image, cfg)
 
     assert len(quotes) == 1
@@ -211,22 +214,22 @@ def test_extract_highlights_recovers_from_markdown_fence(sample_image: Path, cfg
 # ---------------------------------------------------------------------------
 
 
-def test_process_folder_batch(tmp_path: Path, cfg: dict, mock_model_response) -> None:
+def test_process_folder_batch(tmp_path: Path, cfg: dict) -> None:
     for i in range(3):
         img = Image.new("RGB", (100, 150), color=(200, 200, 200))
         img.save(tmp_path / f"page_{i}.jpg")
 
     payload = [{"quote": f"Quote {i}", "marking_type": "underline", "confidence": "high"}]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch("src.extract._call_model", return_value=json.dumps(payload)):
         result = process_folder(tmp_path, cfg, book_title="Test Book")
 
     assert result.book["title"] == "Test Book"
-    assert len(result.quotes) == 9  # 3 images × 3 quotes each (same mock)
+    assert len(result.quotes) == 3  # one quote per image from the mock
     assert all("source_image" in q for q in result.quotes)
     assert all("id" in q for q in result.quotes)
 
 
-def test_process_folder_handles_bad_image(tmp_path: Path, cfg: dict, mock_model_response) -> None:
+def test_process_folder_handles_bad_image(tmp_path: Path, cfg: dict) -> None:
     # Write a corrupt 'image'
     (tmp_path / "corrupt.jpg").write_bytes(b"not an image")
     # Write a valid image
@@ -234,7 +237,7 @@ def test_process_folder_handles_bad_image(tmp_path: Path, cfg: dict, mock_model_
     img.save(tmp_path / "good.jpg")
 
     payload = [{"quote": "Valid quote.", "marking_type": "underline", "confidence": "high"}]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch("src.extract._call_model", return_value=json.dumps(payload)):
         result = process_folder(tmp_path, cfg)
 
     assert len(result.errors) == 1

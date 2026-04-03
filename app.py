@@ -97,7 +97,23 @@ with st.sidebar:
     st.header("⚙️ Settings")
     cfg = get_config()
 
-    model_name = st.text_input("Ollama model", value=cfg["model"]["name"])
+    st.caption("Paths to GGUF + mmproj (leave blank to use config.yaml).")
+    gguf_default = cfg["model"].get("gguf_path") or ""
+    mmproj_default = cfg["model"].get("mmproj_path") or ""
+    gguf_path = st.text_input("GGUF path", value=gguf_default)
+    mmproj_path = st.text_input("mmproj path", value=mmproj_default)
+    _handlers = ["qwen25vl", "llava-1-5"]
+    _default_handler = cfg["model"].get("chat_handler", "qwen25vl")
+    _handler_idx = (
+        _handlers.index(_default_handler)
+        if _default_handler in _handlers
+        else 0
+    )
+    chat_handler = st.selectbox(
+        "Chat handler",
+        _handlers,
+        index=_handler_idx,
+    )
     dedup_enabled = st.checkbox(
         "De-duplicate quotes",
         value=cfg["deduplication"]["enabled"],
@@ -111,7 +127,7 @@ with st.sidebar:
     )
 
     st.divider()
-    st.caption(f"Model: `{model_name}`")
+    st.caption(f"Handler: `{chat_handler}` · GGUF set: `{bool(gguf_path.strip())}`")
 
 
 # ---------------------------------------------------------------------------
@@ -148,8 +164,12 @@ with upload_tab:
         st.rerun()
 
     if run_btn and uploaded_files:
-        # Override config model from sidebar
-        cfg["model"]["name"] = model_name
+        # Override model paths from sidebar when provided
+        if gguf_path.strip():
+            cfg["model"]["gguf_path"] = gguf_path.strip()
+        if mmproj_path.strip():
+            cfg["model"]["mmproj_path"] = mmproj_path.strip()
+        cfg["model"]["chat_handler"] = chat_handler
 
         new_quotes: list[dict] = []
         progress_bar = st.progress(0, text="Starting…")

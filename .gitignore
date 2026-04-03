@@ -36,3 +36,5 @@ htmlcov/
 .idea/
 .vscode/
 *.swp
+
+input/*

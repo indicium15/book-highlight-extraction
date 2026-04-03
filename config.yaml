@@ -2,9 +2,17 @@
 # Edit this file to customise behaviour without touching source code.
 
 model:
-  name: qwen2.5vl:7b          # Ollama model tag (must support vision)
-  timeout: 120                 # Seconds before a single-image request is aborted
-  max_retries: 3               # How many times to retry on transient failures
+  label: local-vlm
+  gguf_path: ""               # Path to the main VLM .gguf (Qwen-VL, etc.)
+  mmproj_path: ""             # Path to the vision projector .gguf (mmproj)
+  chat_handler: qwen25vl      # qwen25vl | llava-1-5 — must match your GGUF family
+  n_ctx: 8192
+  n_gpu_layers: -1            # -1 = offload all layers to GPU (Metal on macOS)
+  n_batch: 512
+  n_threads: null             # null = default thread count
+  max_tokens: 8192
+  timeout: 120                # Seconds before a single-image request is aborted
+  max_retries: 3              # How many times to retry on transient failures
 
 extraction:
   image_extensions:

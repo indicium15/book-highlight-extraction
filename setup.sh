@@ -12,6 +12,11 @@ info()    { echo -e "${GREEN}[setup]${NC} $*"; }
 warn()    { echo -e "${YELLOW}[warn]${NC}  $*"; }
 error()   { echo -e "${RED}[error]${NC} $*" >&2; exit 1; }
 
+# Prefer Apple clang so CMake can link against the system SDK (Metal builds).
+export CC="${CC:-/usr/bin/clang}"
+export CXX="${CXX:-/usr/bin/clang++}"
+export CMAKE_ARGS="${CMAKE_ARGS:--DLLAMA_METAL=on}"
+
 # ---------------------------------------------------------------------------
 # 1. Check for uv
 # ---------------------------------------------------------------------------
@@ -30,21 +35,11 @@ info "Creating virtual environment and installing dependencies…"
 uv sync --extra dev
 
 # ---------------------------------------------------------------------------
-# 3. Check for Ollama
+# 3. Model files (llama.cpp / GGUF)
 # ---------------------------------------------------------------------------
-if ! command -v ollama &>/dev/null; then
-  warn "Ollama not found."
-  echo ""
-  echo "  Install Ollama from: https://ollama.com/download"
-  echo "  Then run:  ollama pull qwen2.5vl:7b"
-  echo ""
-else
-  info "Ollama found: $(ollama --version 2>/dev/null || echo 'unknown version')"
-
-  MODEL=$(python -c "import yaml; c=yaml.safe_load(open('config.yaml')); print(c['model']['name'])" 2>/dev/null || echo "qwen2.5vl:7b")
-  info "Pulling model '${MODEL}' (this may take a few minutes on first run)…"
-  ollama pull "${MODEL}" || warn "Could not pull model — make sure Ollama is running: 'ollama serve'"
-fi
+info "Inference uses llama-cpp-python with local GGUF files (no Ollama)."
+warn "Set model.gguf_path and model.mmproj_path in config.yaml to your vision-language"
+warn "model and projector (e.g. Qwen-VL GGUF + mmproj from Hugging Face)."
 
 # ---------------------------------------------------------------------------
 # 4. Create output directory

@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import click
-import ollama
 from PIL import Image, UnidentifiedImageError
 from rich.console import Console
 from rich.progress import (
@@ -37,7 +36,8 @@ from rich.progress import (
 )
 
 from src.config import load_config
-from src.prompt import build_extraction_messages, build_refinement_messages
+from src.llamacpp_client import chat_completion
+from src.prompt import build_extraction_messages
 from src.schema import QUOTE_SCHEMA, validate_quotes
 
 logger = logging.getLogger(__name__)
@@ -79,22 +79,16 @@ def _load_image_b64(image_path: Path) -> str:
 
 def _call_model(
     messages: list[dict],
-    model: str,
-    timeout: int,
-    max_retries: int,
+    cfg: dict,
 ) -> str:
-    """Call Ollama and return the raw text response, with retry logic."""
+    """Call llama.cpp (llama-cpp-python) and return the raw text response."""
+    max_retries: int = cfg["model"]["max_retries"]
     delay = 2
     last_exc: Exception | None = None
 
     for attempt in range(1, max_retries + 1):
         try:
-            response = ollama.chat(
-                model=model,
-                messages=messages,
-                options={"temperature": 0},
-            )
-            return response["message"]["content"].strip()
+            return chat_completion(cfg, messages)
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
             logger.warning(
@@ -173,14 +167,16 @@ def extract_highlights(
     cfg = cfg or load_config()
     image_path = Path(image_path)
 
-    model: str = cfg["model"]["name"]
-    timeout: int = cfg["model"]["timeout"]
-    max_retries: int = cfg["model"]["max_retries"]
+    if not (cfg["model"].get("gguf_path") and cfg["model"].get("mmproj_path")):
+        raise ValueError(
+            "Set model.gguf_path and model.mmproj_path in config.yaml "
+            "(paths to your vision-language GGUF and mmproj files)."
+        )
 
     image_b64 = _load_image_b64(image_path)
     messages = build_extraction_messages(image_b64)
 
-    raw = _call_model(messages, model, timeout, max_retries)
+    raw = _call_model(messages, cfg)
     quotes = _parse_quotes(raw)
 
     # Validate and coerce each quote against the schema

@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Extract highlighted, underlined, and margin-marked passages from book page photos using a local vision LLM."
 requires-python = ">=3.11"
 dependencies = [
-    "ollama>=0.2.0",
+    "llama-cpp-python>=0.3.0",
     "streamlit>=1.35.0",
     "Pillow>=10.0.0",
     "rapidfuzz>=3.9.0",

@@ -7,9 +7,11 @@ Extract underlined, highlighted, and margin-marked passages from book page photo
 | Tool | Version |
 |---|---|
 | [uv](https://astral.sh/uv) | latest |
-| [Ollama](https://ollama.com) | latest |
+| [llama-cpp-python](https://github.com/abetlen/llama-cpp-python) | 0.3+ (Metal on Apple Silicon) |
 | Python | 3.11+ |
 | macOS (Apple Silicon) | M1 / M2 / M3 |
+
+You also need a **vision-language model in GGUF form**: a main `.gguf` weights file plus a matching **mmproj** (vision projector) `.gguf`. Obtain these from Hugging Face or another source that matches your model family (e.g. Qwen2.5-VL / Qwen3-VL).
 
 ---
 
@@ -20,8 +22,10 @@ Extract underlined, highlighted, and margin-marked passages from book page photo
 git clone https://github.com/indicium15/book-highlight-extraction.git
 cd book-highlight-extraction
 
-# 2. One-command setup (installs deps, pulls model)
+# 2. One-command setup (installs deps; configure GGUF paths next)
 ./setup.sh
+
+# Edit config.yaml: set model.gguf_path and model.mmproj_path
 
 # 3a. CLI — process a folder of images
 uv run python -m src.extract ./my_book_pages/ -o output/quotes.json
@@ -88,7 +92,10 @@ Edit `config.yaml` to customise behaviour:
 
 ```yaml
 model:
-  name: qwen2.5vl:7b    # Any Ollama vision model
+  gguf_path: /path/to/model.gguf
+  mmproj_path: /path/to/mmproj.gguf
+  chat_handler: qwen25vl   # or llava-1-5 — must match your GGUF family
+  n_gpu_layers: -1
   timeout: 120
   max_retries: 3
 
@@ -143,6 +150,7 @@ book-highlight-extractor/
 │   ├── db.py             # SQLite persistence
 │   ├── schema.py         # Data model + validation
 │   ├── config.py         # Config loader
+│   ├── llamacpp_client.py # llama-cpp-python loader + chat
 │   └── watcher.py        # Folder watch mode
 │
 ├── tests/
@@ -167,13 +175,25 @@ uv run pytest --cov=src --cov-report=term-missing
 
 ## Troubleshooting
 
-**`ollama: command not found`**
-Install Ollama from [https://ollama.com/download](https://ollama.com/download), then run `ollama serve` in a separate terminal.
+**`llama-cpp-python` fails to install / build**
+
+On macOS, use Apple’s toolchain and enable Metal before `uv sync`:
+
+```bash
+export CC=/usr/bin/clang CXX=/usr/bin/clang++
+export CMAKE_ARGS="-DLLAMA_METAL=on"
+uv sync
+```
+
+If CMake picks Homebrew LLVM and fails to link (`library 'System' not found`), the `CC` / `CXX` lines above usually fix it.
 
 **Model times out**
-Increase `model.timeout` in `config.yaml`. First run after a cold start is slower.
+
+Increase `model.timeout` in `config.yaml`. First inference after load is slower.
 
 **Poor extraction quality**
+
 - Ensure photos are well-lit and in focus.
-- Try a larger model (e.g. `qwen2.5vl:72b`) if RAM allows.
+- Try a larger GGUF if RAM allows.
 - Adjust the prompt in `src/prompt.py`.
+- For Qwen-VL, keep `chat_handler: qwen25vl` unless you use a LLaVA-family GGUF (`llava-1-5`).
