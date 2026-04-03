@@ -7,6 +7,7 @@ These tests mock the Ollama API so they run fully offline.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import textwrap
 from pathlib import Path
@@ -48,11 +49,52 @@ def mock_model_response():
     return _factory
 
 
+def _streaming_chat_chunks(message_text: str) -> list[MagicMock]:
+    """Mimic ollama.Client().chat(..., stream=True) iterator chunks."""
+    chunks: list[MagicMock] = []
+
+    def add_chunk(content: str | None, done: bool, **stats: object) -> None:
+        m = MagicMock()
+        m.message = MagicMock(content=content)
+        m.done = done
+        for key, val in stats.items():
+            setattr(m, key, val)
+        chunks.append(m)
+
+    if message_text:
+        add_chunk(message_text, done=False)
+    add_chunk(
+        None,
+        done=True,
+        total_duration=1_000_000_000,
+        load_duration=100_000_000,
+        prompt_eval_count=10,
+        prompt_eval_duration=500_000_000,
+        eval_count=5,
+        eval_duration=400_000_000,
+    )
+    return chunks
+
+
+def patch_ollama_streaming_chat(response_dict: dict) -> object:
+    """Patch Ollama client so chat() streams content from response_dict."""
+    message_text = response_dict["message"]["content"]
+    mock_client = MagicMock()
+    mock_client.chat.side_effect = lambda *a, **k: iter(
+        _streaming_chat_chunks(message_text)
+    )
+    return patch("src.extract.OllamaClient", return_value=mock_client)
+
+
 @pytest.fixture()
 def cfg() -> dict:
     return {
         "model": {"name": "test-model", "timeout": 10, "max_retries": 1},
-        "extraction": {"image_extensions": [".jpg", ".jpeg", ".png", ".heic", ".webp"]},
+        "extraction": {
+            "image_extensions": [".jpg", ".jpeg", ".png", ".heic", ".webp"],
+            "confidence_threshold": "low",
+            "max_long_edge_pixels": 2048,
+        },
         "deduplication": {"enabled": True, "similarity_threshold": 90},
         "output": {"default_format": "json", "output_dir": "output/"},
         "database": {"path": ":memory:"},
@@ -66,23 +108,36 @@ def cfg() -> dict:
 # ---------------------------------------------------------------------------
 
 
-def test_load_image_b64_jpeg(sample_image: Path) -> None:
-    b64 = _load_image_b64(sample_image)
+def test_load_image_b64_jpeg(sample_image: Path, cfg: dict) -> None:
+    b64 = _load_image_b64(sample_image, cfg)
     assert isinstance(b64, str)
     # Should be decodable
     raw = base64.b64decode(b64)
     assert raw[:2] == b"\xff\xd8"  # JPEG magic bytes
 
 
-def test_load_image_b64_png(sample_png: Path) -> None:
-    b64 = _load_image_b64(sample_png)
+def test_load_image_b64_png(sample_png: Path, cfg: dict) -> None:
+    b64 = _load_image_b64(sample_png, cfg)
     raw = base64.b64decode(b64)
     assert raw[:4] == b"\x89PNG"
 
 
-def test_load_image_b64_missing_file(tmp_path: Path) -> None:
+def test_load_image_b64_missing_file(tmp_path: Path, cfg: dict) -> None:
     with pytest.raises(ValueError, match="Cannot read image"):
-        _load_image_b64(tmp_path / "nonexistent.jpg")
+        _load_image_b64(tmp_path / "nonexistent.jpg", cfg)
+
+
+def test_load_image_b64_respects_max_long_edge(tmp_path: Path, cfg: dict) -> None:
+    large_path = tmp_path / "big.jpg"
+    Image.new("RGB", (3000, 4000), color=(128, 128, 128)).save(large_path, format="JPEG")
+    cfg = {
+        **cfg,
+        "extraction": {**cfg["extraction"], "max_long_edge_pixels": 800},
+    }
+    b64 = _load_image_b64(large_path, cfg)
+    with Image.open(io.BytesIO(base64.b64decode(b64))) as out:
+        w, h = out.size
+    assert max(w, h) <= 800
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +155,7 @@ def test_extract_highlights_underline(sample_image: Path, cfg: dict, mock_model_
             "confidence": "high",
         }
     ]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch_ollama_streaming_chat(mock_model_response(payload)):
         quotes = extract_highlights(sample_image, cfg)
 
     assert len(quotes) == 1
@@ -125,7 +180,7 @@ def test_extract_highlights_yellow_highlight(sample_image: Path, cfg: dict, mock
             "confidence": "high",
         }
     ]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch_ollama_streaming_chat(mock_model_response(payload)):
         quotes = extract_highlights(sample_image, cfg)
 
     assert quotes[0]["highlight_colour"] == "yellow"
@@ -147,7 +202,7 @@ def test_extract_highlights_pink_highlight(sample_image: Path, cfg: dict, mock_m
             "confidence": "medium",
         }
     ]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch_ollama_streaming_chat(mock_model_response(payload)):
         quotes = extract_highlights(sample_image, cfg)
 
     assert quotes[0]["highlight_colour"] == "pink"
@@ -168,7 +223,7 @@ def test_extract_highlights_margin_line(sample_image: Path, cfg: dict, mock_mode
             "confidence": "medium",
         }
     ]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch_ollama_streaming_chat(mock_model_response(payload)):
         quotes = extract_highlights(sample_image, cfg)
 
     assert quotes[0]["marking_type"] == "margin_line"
@@ -180,7 +235,7 @@ def test_extract_highlights_margin_line(sample_image: Path, cfg: dict, mock_mode
 
 
 def test_extract_highlights_empty_page(sample_image: Path, cfg: dict, mock_model_response) -> None:
-    with patch("src.extract.ollama.chat", return_value=mock_model_response([])):
+    with patch_ollama_streaming_chat(mock_model_response([])):
         quotes = extract_highlights(sample_image, cfg)
 
     assert quotes == []
@@ -199,7 +254,7 @@ def test_extract_highlights_recovers_from_markdown_fence(sample_image: Path, cfg
         ```
     """)
     response = {"message": {"content": raw_response}}
-    with patch("src.extract.ollama.chat", return_value=response):
+    with patch_ollama_streaming_chat(response):
         quotes = extract_highlights(sample_image, cfg)
 
     assert len(quotes) == 1
@@ -217,11 +272,11 @@ def test_process_folder_batch(tmp_path: Path, cfg: dict, mock_model_response) ->
         img.save(tmp_path / f"page_{i}.jpg")
 
     payload = [{"quote": f"Quote {i}", "marking_type": "underline", "confidence": "high"}]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch_ollama_streaming_chat(mock_model_response(payload)):
         result = process_folder(tmp_path, cfg, book_title="Test Book")
 
     assert result.book["title"] == "Test Book"
-    assert len(result.quotes) == 9  # 3 images × 3 quotes each (same mock)
+    assert len(result.quotes) == 3  # 3 images × 1 quote per mock response
     assert all("source_image" in q for q in result.quotes)
     assert all("id" in q for q in result.quotes)
 
@@ -234,7 +289,7 @@ def test_process_folder_handles_bad_image(tmp_path: Path, cfg: dict, mock_model_
     img.save(tmp_path / "good.jpg")
 
     payload = [{"quote": "Valid quote.", "marking_type": "underline", "confidence": "high"}]
-    with patch("src.extract.ollama.chat", return_value=mock_model_response(payload)):
+    with patch_ollama_streaming_chat(mock_model_response(payload)):
         result = process_folder(tmp_path, cfg)
 
     assert len(result.errors) == 1

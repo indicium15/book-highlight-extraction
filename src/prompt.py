@@ -1,25 +1,11 @@
 """
 Prompt templates for highlight extraction.
 
-Keeping prompts in a dedicated module makes iteration easy without
-touching extraction logic.
+Ollama is called with user messages only so each model uses its default system
+prompt. Task instructions live entirely in the user prompts below.
 """
 
 from __future__ import annotations
-
-# ---------------------------------------------------------------------------
-# System prompt
-# ---------------------------------------------------------------------------
-
-SYSTEM_PROMPT = """You are an expert at reading photographs of book pages and
-identifying text that has been marked by a reader. Marked text includes:
-  - Underlined text (a line drawn beneath words)
-  - Highlighted text (coloured overlay — yellow, pink, green, blue, etc.)
-  - Margin lines (a vertical line drawn alongside a paragraph in the margin)
-
-Your job is to extract ONLY the marked passages — do not invent or paraphrase.
-Return the exact words as they appear on the page."""
-
 
 # ---------------------------------------------------------------------------
 # Main extraction prompt
@@ -67,7 +53,6 @@ Respond with ONLY valid JSON."""
 def build_extraction_messages(image_b64: str) -> list[dict]:
     """Return the Ollama `messages` payload for a single-image extraction."""
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
             "content": EXTRACTION_PROMPT,
@@ -81,7 +66,6 @@ def build_refinement_messages(
 ) -> list[dict]:
     """Return messages for a refinement pass given the first-pass result."""
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
         {
             "role": "user",
             "content": EXTRACTION_PROMPT,

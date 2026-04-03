@@ -36,12 +36,12 @@ if ! command -v ollama &>/dev/null; then
   warn "Ollama not found."
   echo ""
   echo "  Install Ollama from: https://ollama.com/download"
-  echo "  Then run:  ollama pull qwen2.5vl:7b"
+  echo "  Then run:  ollama pull qwen3.5:9b"
   echo ""
 else
   info "Ollama found: $(ollama --version 2>/dev/null || echo 'unknown version')"
 
-  MODEL=$(python -c "import yaml; c=yaml.safe_load(open('config.yaml')); print(c['model']['name'])" 2>/dev/null || echo "qwen2.5vl:7b")
+  MODEL=$(python -c "import yaml; c=yaml.safe_load(open('config.yaml')); print(c['model']['name'])" 2>/dev/null || echo "qwen3.5:9b")
   info "Pulling model '${MODEL}' (this may take a few minutes on first run)…"
   ollama pull "${MODEL}" || warn "Could not pull model — make sure Ollama is running: 'ollama serve'"
 fi

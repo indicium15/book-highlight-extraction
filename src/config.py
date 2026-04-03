@@ -14,13 +14,20 @@ import yaml
 
 _DEFAULT_CONFIG: dict[str, Any] = {
     "model": {
-        "name": "qwen2.5vl:7b",
+        "name": "qwen3.5:9b",
         "timeout": 120,
         "max_retries": 3,
+        # How long Ollama keeps the model loaded in VRAM after each request (API default is 5m).
+        "keep_alive": "10m",
+        # Context window size (Ollama default is often 4096 for many models).
+        "num_ctx": 8192,
     },
     "extraction": {
         "image_extensions": [".jpg", ".jpeg", ".png", ".heic", ".webp"],
         "confidence_threshold": "low",
+        # Longest side in pixels before encoding for Ollama; 0 = send full resolution.
+        # 2048 balances payload size with legible body text on typical phone photos.
+        "max_long_edge_pixels": 2048,
     },
     "deduplication": {
         "enabled": True,

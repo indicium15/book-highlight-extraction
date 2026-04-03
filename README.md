@@ -88,9 +88,12 @@ Edit `config.yaml` to customise behaviour:
 
 ```yaml
 model:
-  name: qwen2.5vl:7b    # Any Ollama vision model
+  name: qwen3.5:9b      # Any Ollama vision model
   timeout: 120
   max_retries: 3
+
+extraction:
+  max_long_edge_pixels: 2048   # 0 = full resolution; lower = smaller payloads
 
 deduplication:
   enabled: true

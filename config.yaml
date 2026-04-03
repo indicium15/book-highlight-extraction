@@ -2,9 +2,11 @@
 # Edit this file to customise behaviour without touching source code.
 
 model:
-  name: qwen2.5vl:7b          # Ollama model tag (must support vision)
+  name: qwen3.5:9b            # Ollama model tag (must support vision)
   timeout: 120                 # Seconds before a single-image request is aborted
   max_retries: 3               # How many times to retry on transient failures
+  keep_alive: 10m              # VRAM retention after each request (Ollama default is 5m)
+  num_ctx: 8192                # Context length (many models default to 4096)
 
 extraction:
   image_extensions:
@@ -14,6 +16,8 @@ extraction:
     - .heic
     - .webp
   confidence_threshold: low    # Minimum confidence to include a quote: high | medium | low
+  # Downscale before sending to Ollama (longest edge, aspect ratio preserved). 0 = no resize.
+  max_long_edge_pixels: 2048
 
 deduplication:
   enabled: true

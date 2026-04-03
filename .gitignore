@@ -36,3 +36,7 @@ htmlcov/
 .idea/
 .vscode/
 *.swp
+.cursor/
+.claude/
+models/*
+input/*

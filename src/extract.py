@@ -15,6 +15,7 @@ CLI entry-point: `python -m src.extract ./pages/ -o quotes.json`
 from __future__ import annotations
 
 import base64
+import io
 import json
 import logging
 import time
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 import click
-import ollama
+from ollama import Client as OllamaClient
 from PIL import Image, UnidentifiedImageError
 from rich.console import Console
 from rich.progress import (
@@ -53,14 +54,27 @@ SUPPORTED_EXTENSIONS: frozenset[str] = frozenset(
 # ---------------------------------------------------------------------------
 
 
-def _load_image_b64(image_path: Path) -> str:
-    """Load an image file and return its base-64 encoded bytes."""
+def _resize_to_max_long_edge(img: Image.Image, max_long_edge: int) -> Image.Image:
+    """Shrink *img* so its longest side is at most *max_long_edge* (LANCZOS)."""
+    if max_long_edge <= 0:
+        return img
+    w, h = img.size
+    if max(w, h) <= max_long_edge:
+        return img
+    out = img.copy()
+    out.thumbnail((max_long_edge, max_long_edge), Image.Resampling.LANCZOS)
+    return out
+
+
+def _load_image_b64(image_path: Path, cfg: dict) -> str:
+    """Load an image file, optionally downscale, return base-64 encoded bytes."""
     try:
+        max_edge = int(cfg["extraction"]["max_long_edge_pixels"])
         with Image.open(image_path) as img:
             # Convert to RGB so HEIC / palette images encode cleanly as JPEG
             if img.mode not in ("RGB", "L"):
                 img = img.convert("RGB")
-            import io
+            img = _resize_to_max_long_edge(img, max_edge)
 
             buf = io.BytesIO()
             fmt = "JPEG" if image_path.suffix.lower() in {".heic", ".webp"} else image_path.suffix.lstrip(".").upper()
@@ -77,24 +91,101 @@ def _load_image_b64(image_path: Path) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _payload_summary(messages: list[dict]) -> str:
+    """Approximate payload size for logs (does not print base64)."""
+    total_chars = 0
+    n_images = 0
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, str):
+            total_chars += len(c)
+        imgs = m.get("images")
+        if isinstance(imgs, list):
+            for img in imgs:
+                if isinstance(img, str):
+                    total_chars += len(img)
+                    n_images += 1
+    return f"~{total_chars // 1000}k chars, {n_images} image(s)"
+
+
+def _fmt_ns(ns: int | None) -> str:
+    if ns is None:
+        return "n/a"
+    return f"{ns / 1e9:.3f}s"
+
+
 def _call_model(
     messages: list[dict],
     model: str,
     timeout: int,
     max_retries: int,
+    keep_alive: str | float,
+    num_ctx: int,
 ) -> str:
-    """Call Ollama and return the raw text response, with retry logic."""
+    """Call Ollama (streaming) and return the raw text response, with retries.
+
+    Uses streaming so we can log time-to-first-token and final server timings
+    from the last chunk (load, prompt eval, generation).
+    """
     delay = 2
     last_exc: Exception | None = None
+    httpx_timeout = float(timeout) if timeout and timeout > 0 else None
 
     for attempt in range(1, max_retries + 1):
         try:
-            response = ollama.chat(
+            client = OllamaClient(timeout=httpx_timeout)
+            t0 = time.perf_counter()
+            logger.info(
+                "Ollama request: model=%s attempt=%d/%d payload=%s",
+                model,
+                attempt,
+                max_retries,
+                _payload_summary(messages),
+            )
+            stream = client.chat(
                 model=model,
                 messages=messages,
-                options={"temperature": 0},
+                options={"temperature": 0, "num_ctx": num_ctx},
+                stream=True,
+                keep_alive=keep_alive,
             )
-            return response["message"]["content"].strip()
+            parts: list[str] = []
+            first_token_s: float | None = None
+            last_chunk: Any = None
+            for chunk in stream:
+                last_chunk = chunk
+                piece = chunk.message.content if chunk.message else None
+                if piece:
+                    if first_token_s is None:
+                        first_token_s = time.perf_counter() - t0
+                        logger.info(
+                            "Ollama: first token after %.2fs",
+                            first_token_s,
+                        )
+                    parts.append(piece)
+
+            content = "".join(parts).strip()
+            elapsed = time.perf_counter() - t0
+            if last_chunk is not None and getattr(last_chunk, "done", False):
+                logger.info(
+                    "Ollama: done in %.2fs (wall); server total=%s load=%s "
+                    "prompt_eval=%s eval=%s; tokens prompt=%s eval=%s; out_chars=%d",
+                    elapsed,
+                    _fmt_ns(getattr(last_chunk, "total_duration", None)),
+                    _fmt_ns(getattr(last_chunk, "load_duration", None)),
+                    _fmt_ns(getattr(last_chunk, "prompt_eval_duration", None)),
+                    _fmt_ns(getattr(last_chunk, "eval_duration", None)),
+                    getattr(last_chunk, "prompt_eval_count", None),
+                    getattr(last_chunk, "eval_count", None),
+                    len(content),
+                )
+            else:
+                logger.info(
+                    "Ollama: done in %.2fs; out_chars=%d (no server timing in last chunk)",
+                    elapsed,
+                    len(content),
+                )
+            return content
         except Exception as exc:  # noqa: BLE001
             last_exc = exc
             logger.warning(
@@ -176,11 +267,13 @@ def extract_highlights(
     model: str = cfg["model"]["name"]
     timeout: int = cfg["model"]["timeout"]
     max_retries: int = cfg["model"]["max_retries"]
+    keep_alive: str | float = cfg["model"].get("keep_alive", "10m")
+    num_ctx: int = int(cfg["model"].get("num_ctx", 8192))
 
-    image_b64 = _load_image_b64(image_path)
+    image_b64 = _load_image_b64(image_path, cfg)
     messages = build_extraction_messages(image_b64)
 
-    raw = _call_model(messages, model, timeout, max_retries)
+    raw = _call_model(messages, model, timeout, max_retries, keep_alive, num_ctx)
     quotes = _parse_quotes(raw)
 
     # Validate and coerce each quote against the schema
@@ -309,6 +402,12 @@ def _now_iso() -> str:
 @click.option("--author", default="", help="Book author.")
 @click.option("--config", "config_path", default="config.yaml", show_default=True, help="Path to config.yaml.")
 @click.option("--save-db/--no-save-db", default=True, show_default=True, help="Persist to SQLite database.")
+@click.option(
+    "-v",
+    "--verbose",
+    is_flag=True,
+    help="Print Ollama request/timing logs (INFO) to stderr.",
+)
 def cli(
     folder: str,
     output: str,
@@ -317,10 +416,17 @@ def cli(
     author: str,
     config_path: str,
     save_db: bool,
+    verbose: bool,
 ) -> None:
     """Extract highlighted passages from book-page images in FOLDER."""
     from src.output import export
     from src.db import QuoteDatabase
+
+    if verbose:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(levelname)s %(name)s: %(message)s",
+        )
 
     cfg = load_config(config_path)
 
